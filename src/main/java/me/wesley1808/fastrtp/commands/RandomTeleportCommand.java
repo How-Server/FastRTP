@@ -35,7 +35,7 @@ public final class RandomTeleportCommand {
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         var root = Commands.literal("rtp")
                 .requires(src -> !Config.instance().requirePermission || Permissions.check(src, Permission.COMMAND_RTP, PermissionLevel.GAMEMASTERS))
-                .executes(ctx -> execute(ctx.getSource(), Bypass.NONE));
+                .executes(ctx -> execute(ctx.getSource(), ctx.getSource().getPlayer(), Bypass.NONE));
 
         root.then(Commands.literal("reload")
                 .requires(Permissions.require(Permission.COMMAND_RELOAD, PermissionLevel.GAMEMASTERS))
@@ -103,12 +103,12 @@ public final class RandomTeleportCommand {
     private static int execute(CommandSourceStack source, ServerPlayer player, Bypass bypass) throws CommandSyntaxException {
         ServerLevel level = Util.getLevel(player);
         if (!isVanillaDimension(level)) level = source.getServer().getLevel(ServerLevel.OVERWORLD);
-        return execute(source, source.getPlayerOrException(), bypass);
+        return execute(source, player, level, bypass);
     }
 
-    private static int execute(CommandSourceStack source, ServerPlayer player, Bypass bypass) {
-        return execute(source, player, Util.getLevel(player), bypass);
-    }
+//    private static int execute(CommandSourceStack source, ServerPlayer player, Bypass bypass) {
+//        return execute(source, player, Util.getLevel(player), bypass);
+//    }
 
     private static int execute(CommandSourceStack source, ServerPlayer player, ServerLevel level, Bypass bypass) {
         return execute(source, player, level, Util.getRadius(level), bypass);
