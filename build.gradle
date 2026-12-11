@@ -1,5 +1,6 @@
 plugins {
-    id 'fabric-loom' version '1.14-SNAPSHOT'
+    id 'net.fabricmc.fabric-loom' version '1.19-SNAPSHOT'
+    id "me.modmuss50.mod-publish-plugin" version "2.2.1"
     id 'maven-publish'
 }
 
@@ -9,22 +10,20 @@ group = project.maven_group
 repositories {
     maven { url 'https://oss.sonatype.org/content/repositories/snapshots' }
     maven { url "https://maven.nucleoid.xyz/" }
+    maven { url 'https://jitpack.io' }
 }
 
 dependencies {
     // To change the versions see the gradle.properties file
     minecraft "com.mojang:minecraft:${project.minecraft_version}"
-    mappings loom.officialMojangMappings()
-    modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
+    implementation "net.fabricmc:fabric-loader:${project.loader_version}"
 
     // Fabric API
-    modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+    implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
 
-    // Permission API
-    modImplementation(include("me.lucko:fabric-permissions-api:${project.permission_api_version}"))
-
-    // Placeholder API
-    modImplementation(include("eu.pb4:placeholder-api:${project.placeholder_api_version}"))
+    // Included Libraries
+    implementation(include("eu.pb4:placeholder-api:${project.placeholder_api_version}"))
+    implementation(include("com.github.Wesley1808:TeleportAPI:${project.teleport_api_version}")) { transitive = false }
 }
 
 processResources {
@@ -38,7 +37,7 @@ processResources {
 
 tasks.withType(JavaCompile).configureEach {
     // noinspection all
-    it.options.release = 21
+    it.options.release = 25
     it.options.encoding = "UTF-8"
 }
 
@@ -67,4 +66,32 @@ publishing {
         // The repositories here will be used for publishing your artifact, not for
         // retrieving dependencies.
     }
+}
+
+publishMods {
+    type = STABLE
+    file = jar.archiveFile
+    changelog = ''
+    modLoaders.add("fabric")
+
+    def customDisplayName = "FastRTP ${version.get()}"
+    def curseForgeToken = providers.environmentVariable("CURSEFORGE_TOKEN")
+    def modrinthToken = providers.environmentVariable("MODRINTH_TOKEN")
+
+    curseforge("CurseForge") {
+        accessToken = curseForgeToken
+        minecraftVersions.add(project.minecraft_version)
+        projectId = "890961"
+        displayName = customDisplayName
+        server = true
+    }
+
+    modrinth("Modrinth") {
+        accessToken = modrinthToken
+        minecraftVersions.add(project.minecraft_version)
+        projectId = "YWmj2r1d"
+        displayName = customDisplayName
+    }
+
+    dryRun = curseForgeToken.getOrNull() == null || modrinthToken.getOrNull() == null
 }

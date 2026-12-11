@@ -7,15 +7,9 @@ import me.wesley1808.fastrtp.config.ConfigHandler;
 import me.wesley1808.fastrtp.util.CooldownManager;
 import me.wesley1808.fastrtp.util.PositionLocator;
 import me.wesley1808.fastrtp.util.RegistryUtil;
-import me.wesley1808.fastrtp.util.Scheduler;
-import net.fabricmc.api.EnvType;
 import net.fabricmc.api.ModInitializer;
-import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
-import net.fabricmc.loader.api.FabricLoader;
-import net.minecraft.client.Minecraft;
 import net.minecraft.commands.CommandBuildContext;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -31,18 +25,9 @@ public class FastRTP implements ModInitializer {
 
         CommandRegistrationCallback.EVENT.register(this::onRegisterCommands);
         ServerLifecycleEvents.SERVER_STOPPED.register(this::onServerStopped);
-        ServerTickEvents.END_SERVER_TICK.register(this::onTick);
-
-        if (FabricLoader.getInstance().getEnvironmentType() == EnvType.CLIENT) {
-            ClientLifecycleEvents.CLIENT_STOPPING.register(this::onClientStopped);
-        }
 
         ConfigHandler.load();
         ConfigHandler.save();
-    }
-
-    private void onTick(MinecraftServer server) {
-        PositionLocator.update();
     }
 
     private void onRegisterCommands(CommandDispatcher<CommandSourceStack> dispatcher, CommandBuildContext registryAccess, Commands.CommandSelection environment) {
@@ -50,15 +35,10 @@ public class FastRTP implements ModInitializer {
     }
 
     private void onServerStopped(MinecraftServer server) {
-        if (server.isDedicatedServer()) {
-            Scheduler.shutdown();
-        } else {
+        if (!server.isDedicatedServer()) {
             CooldownManager.clearCooldowns();
             RandomTeleportCommand.clearLastTeleports();
+            PositionLocator.clear();
         }
-    }
-
-    private void onClientStopped(Minecraft client) {
-        Scheduler.shutdown();
     }
 }

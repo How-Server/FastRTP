@@ -8,25 +8,27 @@ import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import it.unimi.dsi.fastutil.Pair;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectObjectImmutablePair;
-import me.lucko.fabric.api.permissions.v0.Permissions;
 import me.wesley1808.fastrtp.config.Config;
 import me.wesley1808.fastrtp.config.ConfigHandler;
-import me.wesley1808.fastrtp.util.*;
+import me.wesley1808.fastrtp.util.CooldownManager;
+import me.wesley1808.fastrtp.util.PositionLocator;
+import me.wesley1808.fastrtp.util.RtpPerms;
+import me.wesley1808.fastrtp.util.Util;
+import me.wesley1808.teleportapi.api.TeleportBuilder;
+import me.wesley1808.teleportapi.api.TeleportManager;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.DimensionArgument;
 import net.minecraft.commands.arguments.EntityArgument;
-import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.permissions.PermissionLevel;
-import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.entity.Relative;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.Locale;
-import java.util.Set;
 import java.util.UUID;
 
 public final class RandomTeleportCommand {
@@ -34,16 +36,16 @@ public final class RandomTeleportCommand {
 
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         var root = Commands.literal("rtp")
-                .requires(src -> !Config.instance().requirePermission || Permissions.check(src, Permission.COMMAND_RTP, PermissionLevel.GAMEMASTERS))
+                .requires(src -> !Config.instance().requirePermission || RtpPerms.check(src, RtpPerms.COMMAND_RTP, PermissionLevel.GAMEMASTERS))
                 .executes(ctx -> execute(ctx.getSource(), ctx.getSource().getPlayer(), Bypass.NONE));
 
         root.then(Commands.literal("reload")
-                .requires(Permissions.require(Permission.COMMAND_RELOAD, PermissionLevel.GAMEMASTERS))
+                .requires(RtpPerms.require(RtpPerms.COMMAND_RELOAD, PermissionLevel.GAMEMASTERS))
                 .executes(ctx -> reloadConfig(ctx.getSource()))
         );
 
         var advancedRtpRoot = Commands.argument("player", EntityArgument.player())
-                .requires(Permissions.require(Permission.COMMAND_RTP_ADVANCED, PermissionLevel.GAMEMASTERS))
+                .requires(RtpPerms.require(RtpPerms.COMMAND_RTP_ADVANCED, PermissionLevel.GAMEMASTERS))
                 .executes(ctx -> execute(ctx.getSource(), EntityArgument.getPlayer(ctx, "player"), Bypass.NONE))
                 .then(buildAdvancedRtpNode(Bypass.NONE));
 
@@ -63,7 +65,7 @@ public final class RandomTeleportCommand {
 
         if (Config.instance().rtpBackEnabled) {
             dispatcher.register(Commands.literal("rtpback")
-                    .requires(Permissions.require(Permission.COMMAND_RTP_BACK, true))
+                    .requires(RtpPerms.require(RtpPerms.COMMAND_RTP_BACK, true))
                     .executes(ctx -> executeBack(ctx.getSource().getPlayerOrException()))
             );
         }
@@ -124,7 +126,7 @@ public final class RandomTeleportCommand {
             return 0;
         }
 
-        if (PositionLocator.isLocating(player) || !Scheduler.canSchedule(player.getUUID())) {
+        if (PositionLocator.isLocating(player)) {
             // If the player is already locating a random position, don't start a new one.
             return 0;
         }
@@ -132,7 +134,7 @@ public final class RandomTeleportCommand {
         Config.Messages messages = Config.instance().messages;
         if (!bypass.bypassesCooldown() && CooldownManager.hasCooldown(player.getUUID())) {
             String seconds = String.valueOf(CooldownManager.getCooldownInSeconds(player.getUUID()));
-            player.displayClientMessage(Util.format(messages.rtpOnCooldown.replace("${seconds}", seconds)), false);
+            player.sendSystemMessage(Util.format(messages.rtpOnCooldown.replace("${seconds}", seconds)), false);
 
             if (Config.instance().rtpBackEnabled) {
                 player.sendSystemMessage(Util.format("<yellow>將您自動傳回上個隨機點..."));
@@ -142,13 +144,13 @@ public final class RandomTeleportCommand {
             return 0;
         }
 
-        String error = bypass.bypassesChecks() ? null : Util.mayTeleport(player);
+        String error = Util.mayTeleport(player, bypass.useStrictCheck());
         if (error != null) {
             player.sendSystemMessage(Util.format(messages.preventedRtp.replace("${reason}", error)));
             return 0;
         }
 
-        player.displayClientMessage(Util.format(messages.rtpStartSearch), true);
+        player.sendSystemMessage(Util.format(messages.rtpStartSearch), true);
         CooldownManager.addCooldown(player);
 
         long startTime = System.currentTimeMillis();
@@ -160,46 +162,40 @@ public final class RandomTeleportCommand {
                 CooldownManager.removeCooldown(player.getUUID());
             } else {
                 long elapsedTime = System.currentTimeMillis() - startTime;
-                player.displayClientMessage(Util.format(messages.rtpLocFound.replace("${seconds}", String.format("%.1f", elapsedTime / 1000F))), true);
+
+                TeleportBuilder builder = TeleportManager.builder(player)
+                        .to(level, pos)
+                        .relatives(Relative.ROTATION)
+                        .label("wilderness")
+                        .onFinished((success) -> {
+                            if (success) {
+                                RTP_COORDS.put(player.getUUID(), new ObjectObjectImmutablePair<>(level, pos));
+
+                                player.sendSystemMessage(Util.format(Config.instance().messages.rtpTeleportPlayer
+                                        .replace("${x}", String.format("%.0f", pos.x))
+                                        .replace("${y}", String.format("%.0f", pos.y))
+                                        .replace("${z}", String.format("%.0f", pos.z))
+                                        .replace("${world}", level.dimension().identifier().getPath())
+                                ));
+                            } else {
+                                CooldownManager.removeCooldown(player.getUUID());
+                            }
+                        });
 
                 if (bypass.bypassesChecks() || !Config.instance().useStrictTeleportCheck) {
-                    teleportPlayer(player, level, pos);
-                } else {
-                    Scheduler.scheduleTeleport(player,
-                            () -> teleportPlayer(player, level, pos),
-                            () -> {
-                                CooldownManager.removeCooldown(player.getUUID());
-                                player.displayClientMessage(Util.format(messages.tpCancelled), false);
-                            }
-                    );
+                    builder.instant().silenceTeleportMessage();
+                    player.sendSystemMessage(Util.format(messages.rtpLocFound.replace("${seconds}", String.format("%.1f", elapsedTime / 1000F))), true);
                 }
+
+                builder.execute();
             }
         });
 
         return 1;
     }
 
-    private static void teleportPlayer(ServerPlayer player, ServerLevel level, Vec3 pos) {
-        if (player.isAlive()) {
-            player.teleportTo(level, pos.x, pos.y, pos.z, Set.of(), player.getYRot(), player.getXRot(), true);
-            player.connection.resetPosition();
-            RTP_COORDS.put(player.getUUID(), new ObjectObjectImmutablePair<>(level, pos));
-
-            player.sendSystemMessage(Util.format(Config.instance().messages.rtpTeleportPlayer
-                    .replace("${x}", String.format("%.0f", pos.x))
-                    .replace("${y}", String.format("%.0f", pos.y))
-                    .replace("${z}", String.format("%.0f", pos.z))
-                    .replace("${world}", level.dimension().identifier().getPath())
-            ));
-        }
-    }
-
     private static int executeBack(ServerPlayer player) {
         UUID uuid = player.getUUID();
-        if (!Scheduler.canSchedule(uuid)) {
-            return 0;
-        }
-
         Config.Messages messages = Config.instance().messages;
         Pair<ServerLevel, Vec3> pair = RTP_COORDS.get(uuid);
         if (pair == null) {
@@ -207,7 +203,7 @@ public final class RandomTeleportCommand {
             return 0;
         }
 
-        String error = Util.mayTeleport(player);
+        String error = Util.mayTeleport(player, Config.instance().useStrictTeleportCheck);
         if (error != null) {
             player.sendSystemMessage(Util.format(messages.preventedRtpBack.replace("${reason}", error)));
             return 0;
@@ -216,14 +212,11 @@ public final class RandomTeleportCommand {
         Vec3 pos = pair.right();
         ServerLevel level = pair.left();
 
-        level.getChunkSource().addTicketWithRadius(RegistryUtil.PRE_TELEPORT, new ChunkPos(BlockPos.containing(pos)), 1);
-        Scheduler.scheduleTeleport(player, () -> {
-            player.teleportTo(level, pos.x, pos.y, pos.z, Set.of(), player.getYRot(), player.getXRot(), true);
-            player.connection.resetPosition();
-            player.sendSystemMessage(Util.format(messages.rtpBackSuccess));
-        }, () -> {
-            player.displayClientMessage(Util.format(messages.tpCancelled), false);
-        });
+        TeleportManager.builder(player)
+                .to(level, pos)
+                .relatives(Relative.ROTATION)
+                .label("your last random teleport")
+                .execute();
 
         return 1;
     }
@@ -249,6 +242,10 @@ public final class RandomTeleportCommand {
         NONE,
         CHECKS,
         COOLDOWN;
+
+        private boolean useStrictCheck() {
+            return !this.bypassesChecks() && Config.instance().useStrictTeleportCheck;
+        }
 
         private boolean bypassesChecks() {
             return this == ALL || this == CHECKS;
